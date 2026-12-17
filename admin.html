@@ -304,9 +304,51 @@ td.who i{font-style:normal;font-size:11px;color:var(--ink3);margin-left:7px}
 @media (prefers-reduced-motion:reduce){
   *{animation-duration:.001s!important;transition-duration:.001s!important}
 }
+/* ── 登录门 ── */
+body.locked{overflow:hidden}
+.gate{position:fixed;inset:0;z-index:300;display:flex;align-items:center;justify-content:center;padding:22px;
+  background:radial-gradient(circle at 50% 28%,rgba(255,255,255,.55),transparent 62%),
+             repeating-linear-gradient(90deg,rgba(120,96,60,.055) 0 1px,transparent 1px 5px),
+             linear-gradient(155deg,#f9f4e6,#f2e9d6 68%,#ecdfc5)}
+.gate-card{position:relative;width:min(352px,100%);padding:36px 30px 22px;background:var(--paper2);
+  border:1px solid var(--line2);box-shadow:0 20px 52px rgba(58,40,20,.22);text-align:center}
+.gate-card:before{content:"";position:absolute;inset:7px;border:1px solid rgba(154,47,34,.16);pointer-events:none}
+.gate-seal{display:inline-block;padding:9px 8px;background:var(--red);color:#f7f1e2;font-family:var(--kai);
+  font-size:17px;line-height:1.05;letter-spacing:.05em;writing-mode:vertical-rl;border-radius:2px;
+  box-shadow:inset 0 0 0 1px rgba(247,241,226,.35)}
+.gate-card h2{margin:14px 0 4px;font-family:var(--kai);font-size:25px;letter-spacing:.16em;color:var(--ink);font-weight:600}
+.gate-sub{margin:0 0 4px;font-size:12px;letter-spacing:.14em;color:var(--ink3);font-family:var(--kai)}
+.gfield{display:block;text-align:left;margin-top:15px}
+.gfield>span{display:block;font-family:var(--kai);font-size:12.5px;color:var(--ink3);letter-spacing:.22em;margin-bottom:6px}
+.gfield input{width:100%;height:44px;padding:0 12px;font-family:var(--song);font-size:15px;color:var(--ink);
+  background:#fffdf8;border:1px solid var(--line2);border-radius:2px;outline:none;transition:border-color .15s,box-shadow .15s}
+.gfield input:focus{border-color:var(--red);box-shadow:0 0 0 3px rgba(154,47,34,.07)}
+.gmsg{min-height:18px;margin:12px 0 0;font-family:var(--song);font-size:12.5px;color:var(--red);letter-spacing:.02em}
+.gbtn{width:100%;height:46px;margin-top:8px;font-size:15px;letter-spacing:.22em}
+.gfoot{margin:16px 0 0;font-size:11.5px;line-height:1.7;color:var(--ink3);font-family:var(--song)}
+@media (max-width:620px){
+  .gate-card{padding:30px 22px 18px}
+  .gfield input{font-size:16px}
+}
+
 </style>
 </head>
 <body>
+<!-- 登录门 · 教师专用 -->
+<div class="gate" id="gate" hidden>
+  <form class="gate-card rise" id="gateForm" autocomplete="off">
+    <span class="gate-seal">学情</span>
+    <h2>史海学情台</h2>
+    <p class="gate-sub" id="gateSub">教师专用 · 请登录</p>
+    <label class="gfield"><span>账号</span><input id="gUser" type="text" autocomplete="username" spellcheck="false" placeholder="教师账号"></label>
+    <label class="gfield"><span>密码</span><input id="gPass" type="password" autocomplete="current-password" placeholder="密码"></label>
+    <label class="gfield" id="gPass2Wrap" hidden><span>确认密码</span><input id="gPass2" type="password" autocomplete="new-password" placeholder="再输一次"></label>
+    <p class="gmsg" id="gMsg"></p>
+    <button class="btn primary gbtn" id="gBtn" type="submit">进入</button>
+    <p class="gfoot">账号与密码只保存在这台电脑的浏览器中，<br>换电脑或清除浏览器数据后需重新设置。</p>
+  </form>
+</div>
+
 <div class="wrap">
 
   <header class="top rise">
@@ -324,6 +366,7 @@ td.who i{font-style:normal;font-size:11px;color:var(--ink3);margin-left:7px}
       <button class="btn" id="csvBtn">导出 CSV</button>
       <button class="btn ghost" id="demoBtn">示例数据</button>
       <button class="btn ghost" id="clearBtn">清空</button>
+      <button class="btn ghost" id="lockBtn" title="锁定并退出">退出</button>
     </div>
   </header>
 
@@ -1106,8 +1149,117 @@ load();
 bind();
 renderClasses();
 render();
-if(CLOUD.on) setTimeout(function(){ CLOUD.sync(); }, 300);
+document.addEventListener('gkhm:unlock', function(){ if(CLOUD.on) CLOUD.sync(); });
+if(CLOUD.on) setTimeout(function(){ if(!document.body.classList.contains('locked')) CLOUD.sync(); }, 300);
 })();
 </script>
+<script>
+/* ── 登录门 ── */
+(function(){
+  'use strict';
+  var LS='gkhm_auth_v1', SESS='gkhm_auth_sess', IDLE=30*60*1000, LIFE=8*3600*1000;
+  var gate=document.getElementById('gate'), form=document.getElementById('gateForm'),
+      gUser=document.getElementById('gUser'), gPass=document.getElementById('gPass'),
+      gPass2=document.getElementById('gPass2'), gWrap=document.getElementById('gPass2Wrap'),
+      gMsg=document.getElementById('gMsg'), gSub=document.getElementById('gateSub'),
+      gBtn=document.getElementById('gBtn'), timer=null, rec=null, setup=true;
+
+  function readRec(){ try{ return JSON.parse(localStorage.getItem(LS)||'null'); }catch(e){ return null; } }
+  function hex(buf){ return Array.prototype.map.call(new Uint8Array(buf), function(b){ return ('0'+b.toString(16)).slice(-2); }).join(''); }
+  function slow(s){
+    var h=2166136261;
+    for(var k=0;k<800;k++){ for(var i=0;i<s.length;i++){ h^=s.charCodeAt(i); h=Math.imul(h,16777619)>>>0; } }
+    return 'fb'+h.toString(16);
+  }
+  function method(){
+    try{ return (window.crypto && crypto.subtle && crypto.subtle.digest) ? 'sha' : 'fb'; }catch(e){ return 'fb'; }
+  }
+  function digest(s, m){
+    if(m !== 'fb'){
+      try{ return crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)).then(hex); }catch(e){}
+    }
+    return Promise.resolve(slow(s));
+  }
+  function salt(){
+    try{ var a=new Uint8Array(12); crypto.getRandomValues(a); return hex(a.buffer); }catch(e){}
+    return 'r'+Math.random().toString(36).slice(2)+Date.now().toString(36);
+  }
+  function showGate(mode){
+    setup = (mode==='setup');
+    gate.hidden=false;
+    document.body.classList.add('locked');
+    gWrap.hidden=!setup;
+    gSub.textContent = setup ? '首次使用 · 请设置本机账号' : '教师专用 · 请登录';
+    gBtn.textContent = setup ? '创建账号并进入' : '进入';
+    gMsg.textContent='';
+    form.reset();
+    gUser.value = setup ? '' : (rec ? rec.u : '');
+    setTimeout(function(){ (setup?gUser:gPass).focus(); }, 80);
+  }
+  function hideGate(){
+    gate.hidden=true;
+    document.body.classList.remove('locked');
+    try{ document.dispatchEvent(new Event('gkhm:unlock')); }catch(e){}
+    resetIdle();
+  }
+  function lock(msg){
+    try{ sessionStorage.removeItem(SESS); }catch(e){}
+    rec=readRec();
+    showGate('login');
+    if(msg) gMsg.textContent=msg;
+  }
+  function alive(){
+    try{
+      var s=JSON.parse(sessionStorage.getItem(SESS)||'null');
+      var r=readRec();
+      return !!(s && r && s.u===r.u && s.exp>Date.now());
+    }catch(e){ return false; }
+  }
+  function resetIdle(){
+    if(timer) clearTimeout(timer);
+    timer=setTimeout(function(){ if(gate.hidden) lock('长时间未操作，已自动锁定'); }, IDLE);
+  }
+  function pass(){
+    try{ sessionStorage.setItem(SESS, JSON.stringify({u:rec.u, exp:Date.now()+LIFE})); }catch(e){}
+    hideGate();
+  }
+
+  form.addEventListener('submit', function(e){
+    e.preventDefault();
+    var u=gUser.value.trim(), p=gPass.value;
+    gMsg.textContent='';
+    if(!u || !p){ gMsg.textContent='请填写账号和密码'; return; }
+    if(setup){
+      if(p.length<6){ gMsg.textContent='密码至少 6 位'; return; }
+      if(p!==gPass2.value){ gMsg.textContent='两次输入的密码不一致'; return; }
+      var s=salt(), m=method();
+      digest(s+':'+u+':'+p, m).then(function(h){
+        rec={u:u, s:s, h:h, m:m, t:Date.now()};
+        try{ localStorage.setItem(LS, JSON.stringify(rec)); }catch(e){}
+        pass();
+      }).catch(function(){ gMsg.textContent='设置失败，请重试'; });
+    }else{
+      var r=readRec();
+      if(!r){ showGate('setup'); return; }
+      digest(r.s+':'+u+':'+p, r.m || 'sha').then(function(h){
+        if(h===r.h && u===r.u){ rec=r; pass(); }
+        else{ gMsg.textContent='账号或密码不正确'; gPass.value=''; gPass.focus(); }
+      }).catch(function(){ gMsg.textContent='校验失败，请重试'; });
+    }
+  });
+
+  ['mousemove','keydown','click','touchstart','scroll'].forEach(function(ev){
+    document.addEventListener(ev, function(){ if(gate.hidden) resetIdle(); }, {passive:true});
+  });
+
+  var lb=document.getElementById('lockBtn');
+  if(lb) lb.addEventListener('click', function(){ lock(); });
+
+  rec=readRec();
+  if(alive()) hideGate();
+  else showGate(rec ? 'login' : 'setup');
+})();
+</script>
+
 </body>
 </html>
