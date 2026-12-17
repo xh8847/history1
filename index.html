@@ -519,12 +519,59 @@ button{font:inherit;color:inherit}
   .grain,#dust,.toast{display:none}
   .sheet{box-shadow:none}
 }
+
+/* ── 云端同步 ── */
+.cloud-card{border:1px solid var(--line);padding:12px 16px 11px;background:rgba(255,255,255,.28)}
+.cc-head{display:flex;align-items:center;justify-content:space-between;font-family:var(--kai);font-size:12px;letter-spacing:.22em;color:var(--ink-2)}
+.cc-dot{width:7px;height:7px;border-radius:50%;background:rgba(74,58,36,.22);transition:background .3s}
+.cc-dot.on{background:var(--jade)}
+.cc-dot.busy,.cc-dot.err{background:var(--cinnabar)}
+.cc-text{margin:7px 0 2px;font-size:12px;line-height:1.7;color:var(--ink-2);opacity:.85}
+.cc-acts{display:flex;gap:16px;flex-wrap:wrap}
+.cc-acts .linkbtn{font-size:12px;min-height:30px;color:var(--cinnabar)}
+.cmask{position:fixed;inset:0;z-index:90;display:flex;align-items:center;justify-content:center;padding:18px;background:rgba(28,22,16,.52)}
+.cmask[hidden]{display:none}
+.cbox{width:min(540px,100%);max-height:88vh;overflow:auto;background:var(--paper-hi);border:1px solid var(--line-2);padding:20px 22px 16px;box-shadow:0 26px 60px -32px rgba(0,0,0,.7)}
+.chead{display:flex;align-items:center;justify-content:space-between;padding-bottom:8px;border-bottom:1px solid var(--line)}
+.chead h3{margin:0;font-family:var(--kai);font-size:16px;font-weight:600;letter-spacing:.2em}
+.cclose{width:44px;height:44px;border:0;background:none;color:var(--ink-2);font-size:20px;cursor:pointer}
+.cdesc{margin:12px 0 14px;font-size:12px;line-height:1.85;color:var(--ink-2)}
+.cdesc b{font-weight:600;color:var(--ink)}
+.cfield{display:block;margin-bottom:11px}
+.cfield span{display:block;margin-bottom:5px;font-size:11.5px;letter-spacing:.14em;color:var(--ink-2);font-family:var(--kai)}
+.cfield input{width:100%;box-sizing:border-box;padding:10px 12px;font-size:14px;font-family:var(--serif);color:var(--ink);background:rgba(255,255,255,.62);border:1px solid var(--line-2);outline:none}
+.cfield input:focus{border-color:var(--cinnabar)}
+.cstat{margin:0 0 12px;font-size:12px;color:var(--ink-2);min-height:18px}
+.cstat.ok{color:var(--jade)}
+.cstat.bad{color:var(--cinnabar)}
+.clink{margin:0 0 14px}
+.clink span{display:block;margin-bottom:5px;font-size:11.5px;letter-spacing:.14em;color:var(--ink-2);font-family:var(--kai)}
+.clink input{width:100%;box-sizing:border-box;padding:9px 12px;font-size:12px;border:1px dashed var(--line-2);background:rgba(255,255,255,.45);color:var(--ink-2)}
+.cacts{display:flex;gap:10px;flex-wrap:wrap}
+.cacts .btn{flex:1 1 130px}
+@media (max-width:620px){.cfield input,.clink input{font-size:16px}.cacts .btn{flex:1 1 100%}}
 </style>
 </head>
 <body>
 <div class="grain" aria-hidden="true"></div>
 <canvas id="dust" aria-hidden="true"></canvas>
 <div class="page"><div class="sheet" id="app"></div></div>
+<div class="cmask" id="cloudMask" hidden>
+  <div class="cbox" role="dialog" aria-modal="true" aria-labelledby="cloudTitle">
+    <div class="chead"><h3 id="cloudTitle">云 端 同 步</h3><button class="cclose" data-c="close" aria-label="关闭">×</button></div>
+    <p class="cdesc">在 Supabase 项目 <b>Project Settings → API</b> 里复制 <b>Project URL</b> 与 <b>anon public</b> 密钥。连接后答题记录自动写入云端，换手机也能找回；教师后台可一键同步全班。</p>
+    <label class="cfield"><span>Project URL</span><input id="cUrl" type="text" placeholder="https://xxxx.supabase.co" autocomplete="off" spellcheck="false"></label>
+    <label class="cfield"><span>anon public key</span><input id="cKey" type="text" placeholder="eyJhbGciOiJIUzI1NiIs…" autocomplete="off" spellcheck="false"></label>
+    <p class="cstat" id="cStat">未连接</p>
+    <p class="clink"><span>学生链接（含配置，直接发给学生）</span><input id="cLink" type="text" readonly placeholder="连接成功后自动生成"></p>
+    <div class="cacts">
+      <button class="btn btn-primary" data-c="save">连接并保存</button>
+      <button class="btn" data-c="copy">复制学生链接</button>
+      <button class="btn" data-c="off">断开云端</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script>
 /* ============================================================
@@ -1491,6 +1538,7 @@ function viewHome(){
             '<li data-n="三">结算处可下载错题库，打印成册，便于剪贴订正。</li>' +
           '</ol>' +
         '</div>' +
+        cloudCard() +
       '</aside>' +
     '</div>' +
 
@@ -1587,6 +1635,220 @@ function currentQ(){
   const L = getLesson(s.lessonId); if(!L) return null;
   return L.qs[s.idx] || null;
 }
+
+/* ============================================================
+   九、云端同步（Supabase REST，无第三方 SDK）
+   ============================================================ */
+const CLOUD_DEFAULT = { u:'https://xkonmtodhxrhqxphbbkr.supabase.co', k:'sb_publishable_HV657uiLx-KF-1sTbCpIPA_71CDUaAR' };
+const SYNC = {
+  LS:'gkhm_cloud_v1', cfg:null, on:false, status:'off', msg:'', timer:null, lastAt:0, pullKey:'',
+
+  init(){
+    try{ const raw = localStorage.getItem(this.LS); if(raw) this.cfg = JSON.parse(raw); }catch(e){}
+    try{
+      const q = new URLSearchParams(location.search).get('cfg');
+      if(q){
+        const c = JSON.parse(atob(q.replace(/-/g,'+').replace(/_/g,'/')));
+        if(c && c.u && c.k){
+          this.cfg = { u:String(c.u).trim(), k:String(c.k).trim() };
+          localStorage.setItem(this.LS, JSON.stringify(this.cfg));
+          try{ history.replaceState(null, '', location.pathname + location.hash); }catch(e){}
+        }
+      }
+    }catch(e){}
+    if(!this.cfg) this.cfg = { u:CLOUD_DEFAULT.u, k:CLOUD_DEFAULT.k };
+    this.on = !!(this.cfg && this.cfg.u && this.cfg.k);
+    this.status = this.on ? 'idle' : 'off';
+  },
+  base(){ return String(this.cfg.u || '').replace(/\/+$/, ''); },
+  hdr(){ return { apikey:this.cfg.k, Authorization:'Bearer ' + this.cfg.k, 'Content-Type':'application/json' }; },
+  key(){ return canStart() ? state.name.trim() + '|' + state.klass.trim() : ''; },
+
+  payload(){
+    const p = profile(); if(!p) return null;
+    const wrong = {};
+    Object.keys(p.wrong || {}).forEach(id => {
+      const q = ALL_Q[id]; if(!q) return;
+      const L = getLesson(q.lessonId);
+      wrong[id] = {
+        n: p.wrong[id].n || 0, s: p.wrong[id].s || 0,
+        lessonId: q.lessonId, lesson: L ? L.title : '',
+        src: q.src || '', stem: (q.mat[0] || '').slice(0, 70)
+      };
+    });
+    return {
+      app:'gkhm-history', v:1, exportedAt:new Date().toISOString(),
+      student:{ name:state.name.trim(), klass:state.klass.trim() },
+      stats:{ answered:p.stats.answered || 0, correct:p.stats.correct || 0 },
+      records:p.records || {}, wrong:wrong
+    };
+  },
+
+  label(){
+    if(!this.on) return '未连接，成绩只存本机浏览器';
+    if(this.status === 'busy') return '正在同步…';
+    if(this.status === 'err') return '同步失败：' + (this.msg || '请检查网络与密钥');
+    if(this.lastAt){
+      const d = new Date(this.lastAt);
+      return '已同步 · ' + ('0'+d.getHours()).slice(-2) + ':' + ('0'+d.getMinutes()).slice(-2);
+    }
+    return '已连接，答题后自动上传';
+  },
+  paint(){
+    const dot = document.querySelector('.cc-dot');
+    if(dot) dot.className = 'cc-dot ' + (this.status === 'busy' ? 'busy' : (this.status === 'err' ? 'err' : (this.on ? 'on' : '')));
+    const t = document.querySelector('.cc-text');
+    if(t) t.textContent = this.label();
+  },
+
+  pushSoon(){
+    if(!this.on || !canStart()) return;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.flush(), 1000);
+  },
+  flush(){
+    const key = this.key();
+    if(!this.on || !key) return Promise.resolve(false);
+    const data = this.payload(); if(!data) return Promise.resolve(false);
+    const row = [{ id:key, name:data.student.name, klass:data.student.klass, payload:data, updated_at:new Date().toISOString() }];
+    this.status = 'busy'; this.paint();
+    return fetch(this.base() + '/rest/v1/gkhm_profiles?on_conflict=id', {
+      method:'POST',
+      headers: Object.assign({}, this.hdr(), { Prefer:'resolution=merge-duplicates,return=minimal' }),
+      body: JSON.stringify(row)
+    }).then(r => {
+      if(!r.ok) return r.text().then(t => { throw new Error('HTTP ' + r.status + ' ' + t.slice(0, 80)); });
+      this.status = 'ok'; this.msg = ''; this.lastAt = Date.now(); this.paint();
+      return true;
+    }).catch(e => {
+      this.status = 'err'; this.msg = String(e.message || e).slice(0, 70); this.paint();
+      return false;
+    });
+  },
+  maybePull(){
+    const k = this.key();
+    if(!this.on || !k || k === this.pullKey) return;
+    this.pullKey = k;
+    this.pull();
+  },
+  pull(){
+    const key = this.key();
+    if(!this.on || !key) return Promise.resolve(false);
+    return fetch(this.base() + '/rest/v1/gkhm_profiles?id=eq.' + encodeURIComponent(key) + '&select=payload,updated_at',
+      { headers: this.hdr() })
+      .then(r => r.ok ? r.json() : [])
+      .then(rows => {
+        if(!Array.isArray(rows) || !rows.length) return false;
+        const remote = rows[0].payload || {};
+        const p = profile(); if(!p) return false;
+        const ra = (remote.stats && remote.stats.answered) || 0;
+        const la = p.stats.answered || 0;
+        if(ra <= la) return false;
+        p.stats = { answered:ra, correct:(remote.stats.correct || 0) };
+        p.records = remote.records || {};
+        p.wrong = remote.wrong || {};
+        saveJSON(DB_KEY, DB); SYNC.pushSoon(); render();
+        toast('已从云端恢复 ' + ra + ' 题作答记录', 3000);
+        return true;
+      })
+      .catch(() => false);
+  },
+  link(){
+    if(!this.cfg) return '';
+    const b = btoa(JSON.stringify({ u:this.cfg.u, k:this.cfg.k }))
+      .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    return location.href.split('?')[0].split('#')[0] + '?cfg=' + b;
+  },
+
+  open(){
+    const mask = document.getElementById('cloudMask');
+    if(!mask) return;
+    document.getElementById('cUrl').value = this.cfg ? this.cfg.u : '';
+    document.getElementById('cKey').value = this.cfg ? this.cfg.k : '';
+    const st = document.getElementById('cStat');
+    st.className = 'cstat'; st.textContent = this.on ? this.label() : '未连接';
+    document.getElementById('cLink').value = this.on ? this.link() : '';
+    mask.hidden = false;
+  },
+  close(){
+    const mask = document.getElementById('cloudMask');
+    if(mask) mask.hidden = true;
+  },
+  save(){
+    const u = document.getElementById('cUrl').value.trim();
+    const k = document.getElementById('cKey').value.trim();
+    const st = document.getElementById('cStat');
+    if(!/^https?:\/\//i.test(u) || k.length < 20){
+      st.className = 'cstat bad'; st.textContent = '请填写完整的 Project URL 与 anon public key'; return;
+    }
+    st.className = 'cstat'; st.textContent = '正在检测连接…';
+    fetch(u.replace(/\/+$/, '') + '/rest/v1/gkhm_profiles?select=id&limit=1',
+      { headers:{ apikey:k, Authorization:'Bearer ' + k } })
+      .then(r => {
+        if(r.status === 404) throw new Error('数据表 gkhm_profiles 不存在，请先在 SQL Editor 执行建表语句');
+        if(r.status === 401 || r.status === 403) throw new Error('密钥无效，请复制 anon public 那一行');
+        if(!r.ok) throw new Error('HTTP ' + r.status);
+        this.cfg = { u:u.replace(/\/+$/, ''), k:k };
+        this.on = true; this.status = 'idle'; this.lastAt = 0;
+        localStorage.setItem(this.LS, JSON.stringify(this.cfg));
+        st.className = 'cstat ok'; st.textContent = '连接成功，正在同步本机记录…';
+        document.getElementById('cLink').value = this.link();
+        render(); this.flush();
+      })
+      .catch(e => { st.className = 'cstat bad'; st.textContent = '连接失败：' + (e.message || e); });
+  },
+  copy(){
+    const inp = document.getElementById('cLink');
+    if(!inp.value){ toast('请先连接云端'); return; }
+    const done = () => toast('学生链接已复制', 2600);
+    if(navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(inp.value).then(done, () => { inp.select(); toast('已选中，请按 Ctrl/⌘+C 复制', 3000); });
+    }else{
+      inp.removeAttribute('readonly'); inp.select();
+      try{ document.execCommand('copy'); done(); }catch(e){ toast('请手动选中复制', 2600); }
+      inp.setAttribute('readonly', 'readonly');
+    }
+  },
+  off(){
+    if(!this.on){ toast('当前未连接云端'); return; }
+    if(!confirm('断开后本机不再上传成绩，已上传的云端记录不会删除。确定断开？')) return;
+    localStorage.removeItem(this.LS);
+    this.cfg = null; this.on = false; this.status = 'off'; this.lastAt = 0; this.pullKey = '';
+    render(); this.close(); toast('已断开云端，成绩仅存本机', 2600);
+  }
+};
+
+window.addEventListener('pagehide', function(){ if(SYNC.on) SYNC.flush(); });
+document.addEventListener('visibilitychange', function(){ if(document.hidden && SYNC.on) SYNC.flush(); });
+
+(function bindCloudModal(){
+  const mask = document.getElementById('cloudMask');
+  if(!mask) return;
+  mask.addEventListener('click', function(e){
+    const c = e.target.closest('[data-c]');
+    if(!c){ if(e.target === mask) SYNC.close(); return; }
+    const a = c.getAttribute('data-c');
+    if(a === 'close') SYNC.close();
+    else if(a === 'save') SYNC.save();
+    else if(a === 'copy') SYNC.copy();
+    else if(a === 'off') SYNC.off();
+  });
+  document.addEventListener('keydown', function(e){ if(e.key === 'Escape') SYNC.close(); });
+})();
+
+function cloudCard(){
+  const on = SYNC.on;
+  const dot = SYNC.status === 'busy' ? 'busy' : (SYNC.status === 'err' ? 'err' : (on ? 'on' : ''));
+  return '<div class="cloud-card">' +
+    '<div class="cc-head"><span>云 端 同 步</span><b class="cc-dot ' + dot + '"></b></div>' +
+    '<p class="cc-text">' + esc(SYNC.label()) + '</p>' +
+    '<div class="cc-acts">' +
+      '<button class="linkbtn" data-act="cloud-set">' + (on ? '云端设置' : '连接云端') + '</button>' +
+      (on ? '<button class="linkbtn" data-act="cloud-sync">立即同步</button>' : '') +
+    '</div>' +
+  '</div>';
+}
+
 function answer(i){
   const s = state.session; if(!s) return;
   if(s.answers[s.idx]) return;
@@ -1604,7 +1866,7 @@ function answer(i){
   }else{
     markWrong(q.id);
   }
-  saveJSON(DB_KEY, DB);
+  saveJSON(DB_KEY, DB); SYNC.pushSoon();
   render(true);
 
   if(ok){
@@ -1631,7 +1893,7 @@ function finishLesson(){
   const rate = Math.round(correct / total * 100);
   const rec = p.records[L.id] || {best:0, tries:0};
   p.records[L.id] = { best:Math.max(rec.best, rate), tries:rec.tries + 1, last:today() };
-  saveJSON(DB_KEY, DB);
+  saveJSON(DB_KEY, DB); SYNC.pushSoon();
   state.lastResult = {
     lessonId:L.id, correct:correct, total:total, rate:rate,
     name:state.name.trim(), klass:state.klass.trim(), date:today()
@@ -1890,7 +2152,7 @@ function answerWrong(i){
   p.stats.answered += 1;
   if(ok) p.stats.correct += 1;
   wq.ans[wq.idx] = { i:i, ok:ok, removed:removed, streak:streak };
-  saveJSON(DB_KEY, DB);
+  saveJSON(DB_KEY, DB); SYNC.pushSoon();
   render(true);
   if(ok){
     clearTimeout(state.timer);
@@ -2052,6 +2314,8 @@ function syncGate(){
 
   const exBtn = document.querySelector('.stat-export');
   if(exBtn) exBtn.disabled = !ok;
+
+  if(ok && SYNC.on) SYNC.maybePull();
 }
 
 app.addEventListener('click', function(e){
@@ -2081,6 +2345,8 @@ app.addEventListener('click', function(e){
   }
   else if(act === 'download'){ downloadWrong(); }
   else if(act === 'export'){ exportReport(); }
+  else if(act === 'cloud-set'){ SYNC.open(); }
+  else if(act === 'cloud-sync'){ SYNC.flush().then(ok => toast(ok ? '云端已更新' : '同步失败，请检查网络', 2600)); }
   else if(act === 'start-wrong'){ startWrong(); }
   else if(act === 'wq-item'){ startWrong(el.dataset.id); }
   else if(act === 'wrong-back'){ state.wq = null; go('#/wrongbook'); }
@@ -2179,9 +2445,10 @@ function initDust(){
 /* ============================================================
    八、启动
    ============================================================ */
+SYNC.init();
 render();
 initDust();
+if(SYNC.on) setTimeout(function(){ SYNC.maybePull(); }, 600);
 </script>
 </body>
 </html>
-<!-- （注：内容由AI生成） -->
